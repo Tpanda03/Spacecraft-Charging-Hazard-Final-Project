@@ -61,7 +61,7 @@ The large inputs are not in the repository. Download them into one folder and co
 
 Optional files, read when present in `data/`:
 
-- `proton_events.csv`: SWPC proton event list (window, threshold, start_utc, max_utc, end_utc). If it is missing, the SGPS-derived list from `prepare_goes.py` is used. The report used the SGPS list.
+- `proton_events.csv`: SWPC proton event list (window, threshold, start_utc, max_utc, end_utc). If it is missing, the SGPS-derived list from `prepare_goes.py` is used, which is the mask described in the report. `compute_metrics.py` prints which list it used.
 - `alerts.csv`: SWPC >2 MeV electron alerts and continuations. Needed only by `check_goes_telescope.py` and the alert cross-check in `compute_metrics.py`.
 - `storms.csv`: days with Kp of 7- or higher. Printed by `check_data.py` only.
 
