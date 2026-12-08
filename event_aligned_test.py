@@ -17,6 +17,7 @@ Writes work/event_aligned.json and figures/fig4_daily_flux.png, figures/fig5_eve
 """
 import json
 import os
+import warnings
 
 import matplotlib
 matplotlib.use("Agg")
@@ -91,7 +92,11 @@ def run(group):
     for _ in range(NTRIAL):
         on = {k: list(rng.choice(window_days(k), size=len(obs_on[k]), replace=False)) for k in W}
         rm = matrix(on)
-        r02.append(pooled(rm, 0, 2)); r37.append(pooled(rm, 3, 7)); lagm.append(np.nanmean(rm, axis=0))
+        r02.append(pooled(rm, 0, 2))
+        r37.append(pooled(rm, 3, 7))
+        with warnings.catch_warnings():  # a lag can be outside every window in a trial
+            warnings.simplefilter("ignore", RuntimeWarning)
+            lagm.append(np.nanmean(rm, axis=0))
     r02, r37, lagm = np.array(r02), np.array(r37), np.array(lagm)
     res.update(random_0_2_median=round(float(np.nanmedian(r02)), 3),
                random_3_7_median=round(float(np.nanmedian(r37)), 3),

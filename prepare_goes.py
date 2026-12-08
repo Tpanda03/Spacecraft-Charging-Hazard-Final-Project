@@ -20,6 +20,7 @@ Writes data/goes_overlap_g16.csv and goes_overlap_g19.csv (December 2024 overlap
 import glob
 import os
 import sys
+import warnings
 
 import netCDF4 as nc
 import numpy as np
@@ -66,7 +67,8 @@ def protons(files):
                 width = np.clip(hi[u] - np.maximum(lo[u], 10000.0), 0, None)  # keV above 10 MeV
                 ok = ~np.all(np.isnan(diff[:, u, :]), axis=1)
                 out[ok, u] = np.nansum(diff[ok, u, :] * width, axis=1) + np.nan_to_num(integ[ok, u])
-            with np.errstate(all="ignore"):
+            with warnings.catch_warnings():  # samples where both units are fill give NaN
+                warnings.simplefilter("ignore", RuntimeWarning)
                 parts.append(pd.Series(np.nanmean(out, axis=1), index=times(d)))
     s = pd.concat(parts).sort_index()
     return s[~s.index.duplicated()]

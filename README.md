@@ -35,8 +35,9 @@ classify_streams.py       clean / stream + CME / CME-dominated -> work/streams_c
 event_aligned_test.py     random-onset test (Table 3), Figures 4-5
 background_calcs.py       order-of-magnitude numbers for the background section (no data)
 data/                     inputs (DONKI files included; the rest are made by the prepare scripts)
-work/                     intermediate tables
-figures/                  PNG output
+work/                     intermediate tables (not tracked)
+figures/                  Figures 1-5 as used in the report
+results/                  stream list and result tables from the report run
 ```
 
 ## Requirements
@@ -61,7 +62,7 @@ The large inputs are not in the repository. Download them into one folder and co
 
 Optional files, read when present in `data/`:
 
-- `proton_events.csv`: SWPC proton event list (window, threshold, start_utc, max_utc, end_utc). If it is missing, the SGPS-derived list from `prepare_goes.py` is used, which is the mask described in the report. `compute_metrics.py` prints which list it used.
+- `proton_events.csv`: SWPC proton event list (window, threshold, start_utc, max_utc, end_utc). If it is missing, the SGPS-derived list from `prepare_goes.py` is used. The report used the SGPS list; `compute_metrics.py` prints which list it used.
 - `alerts.csv`: SWPC >2 MeV electron alerts and continuations. Needed only by `check_goes_telescope.py` and the alert cross-check in `compute_metrics.py`.
 - `storms.csv`: days with Kp of 7- or higher. Printed by `check_data.py` only.
 
@@ -84,6 +85,8 @@ python event_aligned_test.py
 ```
 
 The random-onset test uses 3,000 trials with seed 552, so the p-values reproduce exactly.
+
+The `results/` folder holds the output of the run used for the report: `streams.csv` (all identified streams with onset, peak, end and CME class; `onset_in_window` marks the 27 used in the analysis), `metrics.json` (Table 1 and the window statistics) and `event_aligned.json` (Table 3 and Figure 5). Rerunning the scripts on the same downloads reproduces them exactly.
 
 | Report item | Script | Output |
 |---|---|---|
