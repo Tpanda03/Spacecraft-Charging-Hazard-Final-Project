@@ -1,0 +1,11 @@
+__pycache__/
+*.pyc
+.DS_Store
+
+# downloaded and converted data (see README)
+data/*.csv
+*.nc
+
+# intermediate tables
+work/*
+!work/.keep

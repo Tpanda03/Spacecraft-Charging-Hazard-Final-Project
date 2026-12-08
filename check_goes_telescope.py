@@ -1,36 +1,77 @@
-"""Compare each MPS-HI electron telescope against the daily maximum quoted in the
-SWPC electron alert messages, and look at the fill values in the 2023 file.
-Run from this folder: python check_goes_telescope.py"""
-import pandas as pd, numpy as np
-D="data/"
-al=pd.read_csv(D+"alerts.csv"); tels=[f"flux_etel{i}" for i in range(1,6)]
-for k in "ABC":
-    g=pd.read_csv(D+f"goes_e2_{k}.csv",parse_dates=["time_utc"]).set_index("time_utc")
-    dmax=g[tels].resample("1D").max()
-    c=al[(al.window==k)&al.yesterday_max_flux_pfu.notna()].copy()
-    c["day"]=pd.to_datetime(c.issue_time_utc).dt.floor("1D")-pd.Timedelta(days=1)
-    c=c[c.day.isin(dmax.index)]; c=c.reset_index(drop=True)
-    m=dmax.loc[list(c.day)]; y=c.yesterday_max_flux_pfu.values
-    print(f"\n{k}: n={len(c)} continuation msgs; ratio (telescope daily max / SWPC yesterday max): median, and median |log10 ratio|")
-    for t in tels:
-        r=m[t].values/y; r=r[np.isfinite(r)]
-        print(f"  {t}: n={len(r)} median ratio {np.median(r):.2f}  IQR {np.percentile(r,25):.2f}-{np.percentile(r,75):.2f}  med|log10| {np.median(np.abs(np.log10(r))):.3f}")
-    # yaw-dependent best telescope
-    yaw=g.yaw_flip_flag.resample("1D").median().loc[list(c.day)].values
+"""Which MPS-HI telescope does SWPC use for its >2 MeV electron alerts?
+
+Compares each telescope's daily maximum with the "yesterday maximum" quoted in the SWPC
+continuation messages (data/alerts.csv), and looks at the fill values in the 2023 GOES-16 file.
+Telescope 4 matches with a median ratio of 1.00 in 2023 and 2025. Several 2026 messages quote a
+same-day maximum, so the previous-day comparison does not apply there.
+
+Run from the repository root: python check_goes_telescope.py
+"""
+import os
+import sys
+
+import numpy as np
+import pandas as pd
+
+from common import ALERT_PFU, DATA, ORDER
+
+TELS = [f"flux_etel{i}" for i in range(1, 6)]
+
+if not os.path.exists(DATA + "alerts.csv"):
+    sys.exit("data/alerts.csv not found; this check needs the SWPC alert messages.")
+alerts = pd.read_csv(DATA + "alerts.csv")
+
+
+def first_crossing(day, col):
+    above = day[col] >= ALERT_PFU
+    return above.idxmax().strftime("%H:%M") if above.any() else "none"
+
+
+for k in ORDER:
+    g = pd.read_csv(DATA + f"goes_e2_{k}.csv", parse_dates=["time_utc"]).set_index("time_utc")
+    dmax = g[TELS].resample("1D").max()
+
+    # continuation messages, matched to the day they describe
+    c = alerts[(alerts.window == k) & alerts.yesterday_max_flux_pfu.notna()].copy()
+    c["day"] = pd.to_datetime(c.issue_time_utc).dt.floor("1D") - pd.Timedelta(days=1)
+    c = c[c.day.isin(dmax.index)].reset_index(drop=True)
+    m = dmax.loc[list(c.day)]
+    quoted = c.yesterday_max_flux_pfu.values
+
+    print(f"\n{k}: n={len(c)} continuation msgs; ratio (telescope daily max / SWPC yesterday max): "
+          "median, and median |log10 ratio|")
+    for t in TELS:
+        r = m[t].values / quoted
+        r = r[np.isfinite(r)]
+        print(f"  {t}: n={len(r)} median ratio {np.median(r):.2f}  "
+              f"IQR {np.percentile(r, 25):.2f}-{np.percentile(r, 75):.2f}  "
+              f"med|log10| {np.median(np.abs(np.log10(r))):.3f}")
+
+    # does the best telescope change with the yaw-flip state?
+    yaw = g.yaw_flip_flag.resample("1D").median().loc[list(c.day)].values
     for yv in np.unique(yaw[~np.isnan(yaw)]):
-        s=yaw==yv; print(f"  yaw={yv:.0f} n={s.sum()}: "+"  ".join(f"T{i+1} {np.nanmedian(m[t].values[s]/y[s]):.2f}" for i,t in enumerate(tels)))
-    # first ALERT threshold time vs telescope first crossing that day
-    a=al[(al.window==k)&(al.alert_type=="ALERT")]
-    for _,r in a.head(4).iterrows():
-        t0=pd.Timestamp(r.threshold_reached_or_begin_utc); day=g.loc[t0.floor("1D"):t0.floor("1D")+pd.Timedelta(hours=23,minutes=59)]
-        fc={t[-1]:(day[t]>=1000).idxmax().strftime("%H:%M") if (day[t]>=1000).any() else "none" for t in tels}
-        print("   alert",t0.strftime("%m-%d %H:%M"),"first >=1000 per telescope",fc)
-    # fills in B: what are neighbours
-    f=g.flux_etel4.isna(); 
-    print(f"  fill T4 {f.sum()}; fills by UT hour (top): {g[f].index.hour.value_counts().sort_index().to_dict() if k=='B' else ''}")
-    if k=="B":
-        nb=g.flux_etel4.shift(1)[f & g.flux_etel4.shift(1).notna()]
-        print("  value just before a fill run: median %.1f, 90th pct %.1f, max %.1f"%(nb.median(),nb.quantile(.9),nb.max()))
-        print("  lowest nonfill values quantiles", g.flux_etel4.quantile([.01,.05,.1]).round(1).to_dict())
-        dd=g.flux_etel4.resample("1D").agg(["count","max"]); print("  days with <144 valid samples:",(dd["count"]<144).sum(),"; of those, days with max>=1000:",((dd["count"]<144)&(dd["max"]>=1000)).sum())
-        print("  fill fraction when any other telescope valid:", (f & g[tels].notna().any(axis=1)).sum())
+        s = yaw == yv
+        ratios = "  ".join(f"T{i + 1} {np.nanmedian(m[t].values[s] / quoted[s]):.2f}" for i, t in enumerate(TELS))
+        print(f"  yaw={yv:.0f} n={s.sum()}: " + ratios)
+
+    # time of the first ALERT against each telescope's first crossing that day
+    first_alerts = alerts[(alerts.window == k) & (alerts.alert_type == "ALERT")].head(4)
+    for _, row in first_alerts.iterrows():
+        t0 = pd.Timestamp(row.threshold_reached_or_begin_utc)
+        day = g.loc[t0.floor("1D"):t0.floor("1D") + pd.Timedelta(hours=23, minutes=59)]
+        crossings = {t[-1]: first_crossing(day, t) for t in TELS}
+        print("   alert", t0.strftime("%m-%d %H:%M"), "first >=1000 per telescope", crossings)
+
+    fill = g.flux_etel4.isna()
+    by_hour = g[fill].index.hour.value_counts().sort_index().to_dict() if k == "B" else ""
+    print(f"  fill T4 {fill.sum()}; fills by UT hour (top): {by_hour}")
+    if k == "B":
+        before = g.flux_etel4.shift(1)[fill & g.flux_etel4.shift(1).notna()]
+        print("  value just before a fill run: median %.1f, 90th pct %.1f, max %.1f"
+              % (before.median(), before.quantile(.9), before.max()))
+        print("  lowest nonfill values quantiles", g.flux_etel4.quantile([.01, .05, .1]).round(1).to_dict())
+        dd = g.flux_etel4.resample("1D").agg(["count", "max"])
+        low = dd["count"] < 144
+        print("  days with <144 valid samples:", low.sum(),
+              "; of those, days with max>=1000:", (low & (dd["max"] >= ALERT_PFU)).sum())
+        print("  fill fraction when any other telescope valid:", (fill & g[TELS].notna().any(axis=1)).sum())

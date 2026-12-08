@@ -1,6 +1,6 @@
 """Event-aligned (superposed-epoch) test of >2 MeV exceedance days after stream onset, with a
-random-onset baseline. Run after compute_metrics.py and classify_streams.py.
-Run from this folder: python event_aligned_test.py
+random-onset baseline (Table 3, Figures 4 and 5). Run after compute_metrics.py and classify_streams.py.
+Run from the repository root: python event_aligned_test.py
 
 Uses work/g_<window>.pkl from compute_metrics.py (telescope-4 flux with the proton-event mask)
 and work/streams_classified.csv. An exceedance day is a UT day with any valid 5-min sample at
@@ -15,27 +15,38 @@ trials that draw that category's own number of onsets per window.
 
 Writes work/event_aligned.json and figures/fig4_daily_flux.png, figures/fig5_event_aligned.png.
 """
-import json, os
-import numpy as np, pandas as pd, matplotlib
+import json
+import os
+
+import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
+import numpy as np
+import pandas as pd
 
-W = "BAC"; LAGS = np.arange(-3, 11); NTRIAL = 3000; SEED = 552
+from common import ALERT_PFU, COLORS, FIGS, GRID, INK, MUTED, ORDER, WORK, set_plot_style
+
+W = ORDER  # the order matters: random onsets are drawn window by window from one generator
+LAGS = np.arange(-3, 11)
+NTRIAL = 3000
+SEED = 552
 NAME = {"B": "2023 · GOES-16", "A": "2025 · GOES-19", "C": "2026 · GOES-19"}
 
 exc, dmax = {}, {}
 for k in W:
-    g = pd.read_pickle(f"work/g_{k}.pkl")
+    g = pd.read_pickle(WORK + f"g_{k}.pkl")
     f = g.flux_pfu.where(~g.sep)
     d = f.resample("1D").max()
     dmax[k] = d
-    exc[k] = (d >= 1000).astype(float).where(d.notna())          # NaN = no valid data that day
+    exc[k] = (d >= ALERT_PFU).astype(float).where(d.notna())          # NaN = no valid data that day
 
-CLS = "work/streams_classified.csv" if os.path.exists("work/streams_classified.csv") else "work/streams.csv"
+CLS = WORK + "streams_classified.csv"
+if not os.path.exists(CLS):
+    CLS = WORK + "streams.csv"  # classify_streams.py has not been run
 print("streams from", CLS)
 s = pd.read_csv(CLS)
 if "category" not in s:
-    s["category"] = "unclassified"       # classify_streams.py not run yet (needs DONKI files)
+    s["category"] = "unclassified"
 for c in ("onset_utc", "peak_time_utc", "end_utc"):
     s[c] = pd.to_datetime(s[c], utc=True)
 s = s[s.onset_in_window].copy()
@@ -111,7 +122,8 @@ for k in W:
     io[k] = dict(inside=round(float(e[inside].mean()), 3), outside=round(float(e[~inside].mean()), 3))
 out["inside_outside"] = io
 out["seed"] = SEED; out["trials"] = NTRIAL
-json.dump(out, open("work/event_aligned.json", "w"), indent=1)
+with open(WORK + "event_aligned.json", "w") as fh:
+    json.dump(out, fh, indent=1)
 
 for key in ["all", "window_B", "window_A", "window_C", "clean", "stream + CME", "CME-dominated"]:
     r = out[key]
@@ -119,33 +131,43 @@ for key in ["all", "window_B", "window_A", "window_C", "clean", "stream + CME", 
           f"   days3-7 {r['obs_3_7']:.2f} vs {r['random_3_7_median']:.2f} (p={r['p_3_7']})")
 print("inside/outside streams:", io)
 
-# ---- Figure 4: daily peak flux with stream intervals
-fig, ax = plt.subplots(3, 1, figsize=(11, 7), sharex=False)
+# Figure 4: daily peak flux with stream intervals
+set_plot_style()
+fig, ax = plt.subplots(3, 1, figsize=(11, 7))
 for i, k in enumerate(W):
     d = dmax[k]; x = (d.index - d.index[0]).days
-    ax[i].semilogy(x, d.values, color="0.3", lw=1)
-    hi = d >= 1000
-    ax[i].semilogy(x[hi.values], d[hi].values, "o", color="#2a78d6", ms=4)
-    ax[i].axhline(1000, color="0.5", ls="--", lw=0.8)
+    ax[i].semilogy(x, d.values, color=INK, lw=1)
+    hi = d >= ALERT_PFU
+    ax[i].semilogy(x[hi.values], d[hi].values, "o", color=COLORS["A"], ms=4)
+    ax[i].axhline(ALERT_PFU, color=MUTED, ls="--", lw=0.8)
     t0 = d.index[0] if d.index.tz is not None else d.index[0].tz_localize("UTC")
     for _, r in allst[allst.window == k].iterrows():
         a = (r.onset_utc - t0).total_seconds() / 86400; b = (r.end_utc - t0).total_seconds() / 86400
-        ax[i].axvspan(max(a, 0), max(b, 0), color="0.85", lw=0)
-    ax[i].set_xlim(0, 91); ax[i].set_ylabel("pfu"); ax[i].set_title(NAME[k], loc="left", fontsize=10)
+        ax[i].axvspan(max(a, 0), max(b, 0), color=GRID, lw=0)
+    ax[i].set_xlim(0, 91)
+    ax[i].set_ylabel("pfu")
+    ax[i].set_title(NAME[k])
 ax[-1].set_xlabel("Days since 1 September")
-fig.tight_layout(); fig.savefig("figures/fig4_daily_flux.png", dpi=200); plt.close(fig)
+fig.tight_layout()
+fig.savefig(FIGS + "fig4_daily_flux.png", dpi=200)
+plt.close(fig)
 
-# ---- Figure 5: event-aligned fraction with random band
+# Figure 5: event-aligned exceedance fraction with the random-onset range
 r = out["all"]
 obs = [r["observed_by_lag"][int(L)] for L in LAGS]
 band = np.array([r["random_by_lag"][int(L)] for L in LAGS])
 fig, ax = plt.subplots(figsize=(10, 4.2))
-ax.axvspan(2.5, 7.5, color="0.92", lw=0)
-ax.errorbar(LAGS, band[:, 1], yerr=[band[:, 1] - band[:, 0], band[:, 2] - band[:, 1]], fmt="_", color="0.45",
+ax.axvspan(2.5, 7.5, color=GRID, alpha=0.6, lw=0)
+ax.errorbar(LAGS, band[:, 1], yerr=[band[:, 1] - band[:, 0], band[:, 2] - band[:, 1]], fmt="_", color=MUTED,
             capsize=4, label="Random onsets: median and 95% range")
-ax.plot(LAGS, obs, "o-", color="#2a78d6", label="Observed, after stream onsets")
-ax.axvline(0, color="0.5", ls=":", lw=0.8)
-ax.set_xticks(LAGS); ax.set_xlabel("Days from stream onset"); ax.set_ylabel("Fraction with a day ≥ 1000 pfu")
-ax.set_ylim(0, 1); ax.legend(frameon=False, loc="upper left")
-fig.tight_layout(); fig.savefig("figures/fig5_event_aligned.png", dpi=200); plt.close(fig)
+ax.plot(LAGS, obs, "o-", color=COLORS["A"], lw=2, label="Observed, after stream onsets")
+ax.axvline(0, color=MUTED, ls=":", lw=0.8)
+ax.set_xticks(LAGS)
+ax.set_xlabel("Days from stream onset")
+ax.set_ylabel("Fraction with a day ≥ 1000 pfu")
+ax.set_ylim(0, 1)
+ax.legend(frameon=False, loc="upper left")
+fig.tight_layout()
+fig.savefig(FIGS + "fig5_event_aligned.png", dpi=200)
+plt.close(fig)
 print("wrote work/event_aligned.json, figures/fig4_daily_flux.png, figures/fig5_event_aligned.png")

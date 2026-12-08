@@ -1,6 +1,6 @@
 """Classify each stream in work/streams.csv by CME involvement using DONKI records.
 Writes work/streams_classified.csv. Run after identify_streams.py.
-Run from this folder: python classify_streams.py
+Run from the repository root: python classify_streams.py
 
 Input: data/donki_ips_<year>.json for 2023, 2025, 2026 (20 July to 5 December).
   DONKI interplanetary-shock (IPS) records at Earth, from
@@ -15,26 +15,30 @@ Rule, with t0 = stream onset, tpk = time of peak speed, tend = stream end:
   Stream + CME  : otherwise, a CME arrival between t0 - 1 day and tend
   Clean         : no CME arrival between t0 - 1 day and tend
 """
-import json, os, urllib.request
+import json
+import os
+import urllib.request
+
 import pandas as pd
 
-D = "data/"
-YEARS = {"B": 2023, "A": 2025, "C": 2026}
+from common import DATA, ORDER, WORK, YEARS
+
 URL = "https://kauai.ccmc.gsfc.nasa.gov/DONKI/WS/get/IPS?startDate={y}-07-20&endDate={y}-12-05&location=Earth"
 
 
 def load_ips(year):
-    path = D + f"donki_ips_{year}.json"
+    path = DATA + f"donki_ips_{year}.json"
     if not os.path.exists(path):
         with urllib.request.urlopen(URL.format(y=year), timeout=60) as r, open(path, "wb") as f:
             f.write(r.read())
-    recs = json.load(open(path))
+    with open(path) as fh:
+        records = json.load(fh)
     rows = []
-    for e in recs:
+    for e in records:
         linked = [x.get("activityID", "") for x in (e.get("linkedEvents") or [])]
-        rows.append(dict(time=pd.Timestamp(e["eventTime"]).tz_convert("UTC") if pd.Timestamp(e["eventTime"]).tzinfo
-                         else pd.Timestamp(e["eventTime"], tz="UTC"),
-                         cme_linked=any("CME" in a for a in linked), activity=e.get("activityID", "")))
+        t = pd.Timestamp(e["eventTime"])
+        t = t.tz_convert("UTC") if t.tzinfo else t.tz_localize("UTC")
+        rows.append(dict(time=t, cme_linked=any("CME" in a for a in linked), activity=e.get("activityID", "")))
     return pd.DataFrame(rows)
 
 
@@ -50,18 +54,18 @@ def classify(row, arrivals):
     return "clean", ""
 
 
-s = pd.read_csv("work/streams.csv", parse_dates=["onset_utc", "peak_time_utc", "end_utc"])
+s = pd.read_csv(WORK + "streams.csv", parse_dates=["onset_utc", "peak_time_utc", "end_utc"])
 for c in ("onset_utc", "peak_time_utc", "end_utc"):
     s[c] = pd.to_datetime(s[c], utc=True)
 out = []
-for k, yr in YEARS.items():
-    ips = load_ips(yr)
+for k in ORDER:
+    ips = load_ips(YEARS[k])
     arr = pd.Series(sorted(ips.loc[ips.cme_linked, "time"]))
     w = s[s.window == k].copy()
     res = w.apply(lambda r: classify(r, arr), axis=1, result_type="expand")
     w["category"], w["cme_arrivals"] = res[0], res[1]
     out.append(w)
 s = pd.concat(out)
-s.to_csv("work/streams_classified.csv", index=False)
+s.to_csv(WORK + "streams_classified.csv", index=False)
 inw = s[s.onset_in_window]
-print(inw.groupby(["window", "category"]).size().unstack(fill_value=0).loc[["B", "A", "C"]].to_string())
+print(inw.groupby(["window", "category"]).size().unstack(fill_value=0).reindex(list(ORDER)).to_string())
