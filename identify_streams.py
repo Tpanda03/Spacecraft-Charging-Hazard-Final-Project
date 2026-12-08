@@ -1,12 +1,11 @@
 """Identify high-speed stream (HSS) onsets in OMNI hourly data with the Grandin et al. (2019)
-criteria. Writes work/streams.csv. Run after compute_metrics.py (it does not need its output).
-Run from this folder: python identify_streams.py
+criteria. Writes work/streams.csv and prints Table 2.
+Run from the repository root: python identify_streams.py
 
 Input (data/): omni_search_2023.csv, omni_search_2025.csv, omni_search_2026.csv
   Hourly OMNI for 20 July to 5 December of each year, columns:
     time_utc, flow_speed_kms, b_mag_nT
-  b_mag_nT is the OMNI "field magnitude average |B|" (word 9 of the hourly OMNI2 record).
-  The window CSVs used by compute_metrics.py do not contain |B|, so these are separate files.
+  written by prepare_omni.py. b_mag_nT is the OMNI field magnitude average |B|.
 
 Criteria, applied to 3-hour running means of V and |B| to suppress single-hour noise:
   1. dB/dt > 0.6 nT/h at t0
@@ -17,11 +16,10 @@ Candidates less than 3 days apart are merged, keeping the one with the lowest V(
 A stream ends at the first hour after its speed maximum (within 72 h of onset) when V < 450 km/s.
 A candidate that starts before the previous stream has ended is part of that stream.
 """
-import pandas as pd, numpy as np
+import numpy as np
+import pandas as pd
 
-D = "data/"
-YEARS = {"B": 2023, "A": 2025, "C": 2026}
-WIN = {"B": ("2023-09-01", "2023-11-30"), "A": ("2025-09-01", "2025-11-30"), "C": ("2026-09-01", "2026-11-15")}
+from common import DATA, ORDER, WINDOWS, WORK, YEARS
 
 
 def find_streams(o):
@@ -61,14 +59,15 @@ def find_streams(o):
 
 
 allrows, summary = [], {}
-for k, yr in YEARS.items():
-    o = pd.read_csv(D + f"omni_search_{yr}.csv", parse_dates=["time_utc"]).set_index("time_utc")
+for k in ORDER:
+    yr = YEARS[k]
+    o = pd.read_csv(DATA + f"omni_search_{yr}.csv", parse_dates=["time_utc"]).set_index("time_utc")
     o = o.asfreq("1h")
     s = find_streams(o)
     s.insert(0, "window", k)
-    t0, t1 = pd.Timestamp(WIN[k][0], tz=o.index.tz), pd.Timestamp(WIN[k][1], tz=o.index.tz) + pd.Timedelta(days=1)
+    t0, t1 = pd.Timestamp(WINDOWS[k][0], tz=o.index.tz), pd.Timestamp(WINDOWS[k][1], tz=o.index.tz) + pd.Timedelta(days=1)
     s["onset_in_window"] = (s.onset_utc >= t0) & (s.onset_utc < t1)
-    # time-in-stream over the part of the window where |B| exists (2026 field data end 29 Oct)
+    # time in streams, over the part of the window where |B| exists (the search stops where |B| ends)
     have = o.loc[t0:t1 - pd.Timedelta(hours=1), "b_mag_nT"].notna()
     last = have[have].index.max()
     hours = pd.Series(False, index=o.loc[t0:last].index)
@@ -79,5 +78,5 @@ for k, yr in YEARS.items():
                       mean_peak_speed=round(w.peak_speed.mean(), 0), pct_time_in_stream=round(100 * hours.mean(), 0),
                       search_ends=str(last))
     allrows.append(s)
-pd.concat(allrows).to_csv("work/streams.csv", index=False)
-print(pd.DataFrame(summary).T.loc[["B", "A", "C"]].to_string())
+pd.concat(allrows).to_csv(WORK + "streams.csv", index=False)
+print(pd.DataFrame(summary).T.to_string())

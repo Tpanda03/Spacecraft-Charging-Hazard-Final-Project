@@ -1,6 +1,11 @@
 """Convert the NCEI GOES-R netCDF files (step_2_data) to the GOES CSVs read by compute_metrics.py.
 
-Usage (from this folder): python prepare_goes.py <step_2_data folder>
+Usage (from the repository root): python prepare_goes.py <folder with the downloaded netCDF files>
+
+The folder is expected to hold one subfolder per data set, as downloaded from NCEI:
+  Window B (2023)/, Window A (2025)/, Window C (2026)/          MPS-HI L2 electron files
+  Proton data/2023 Window/, 2025 Window/, 2026 Window/           SGPS L2 proton files
+  Calibration overlap/g16/, Calibration overlap/g19/            MPS-HI, December 2024
 
 Writes data/goes_e2_A.csv (2025), goes_e2_B.csv (2023), goes_e2_C.csv (2026):
   MPS-HI L2 5-min >2 MeV integral electron flux (E11) for all five telescopes; flux_pfu is
@@ -12,8 +17,13 @@ Writes data/proton_events_sgps.csv:
   >500 MeV channel, averaged over the two sensor units, so times can differ from SWPC's list.
 Writes data/goes_overlap_g16.csv and goes_overlap_g19.csv (December 2024 overlap period).
 """
-import sys, os, glob
-import numpy as np, pandas as pd, netCDF4 as nc
+import glob
+import os
+import sys
+
+import netCDF4 as nc
+import numpy as np
+import pandas as pd
 
 ROOT = sys.argv[1]
 EPOCH = pd.Timestamp("2000-01-01 12:00:00", tz="UTC")
@@ -43,6 +53,7 @@ def electrons(files):
 
 
 def protons(files):
+    """Approximate >10 MeV integral proton flux (pfu), averaged over the two SGPS units."""
     parts = []
     for f in sorted(files):
         with nc.Dataset(f) as d:
@@ -52,7 +63,7 @@ def protons(files):
             integ = np.ma.filled(d.variables["AvgIntProtonFlux"][:].astype(float), np.nan)
             out = np.full(diff.shape[:2], np.nan)
             for u in range(diff.shape[1]):
-                width = np.clip(hi[u] - np.maximum(lo[u], 10000.0), 0, None)
+                width = np.clip(hi[u] - np.maximum(lo[u], 10000.0), 0, None)  # keV above 10 MeV
                 ok = ~np.all(np.isnan(diff[:, u, :]), axis=1)
                 out[ok, u] = np.nansum(diff[ok, u, :] * width, axis=1) + np.nan_to_num(integ[ok, u])
             with np.errstate(all="ignore"):
@@ -77,12 +88,13 @@ def events(p10, k):
 
 os.makedirs("data", exist_ok=True)
 ev = []
-for k, (ed, pd_, t0, t1) in WIN.items():
+for k, (e_dir, p_dir, t0, t1) in WIN.items():
     sl = slice(pd.Timestamp(t0, tz="UTC"), pd.Timestamp(t1, tz="UTC") + pd.Timedelta(hours=23, minutes=55))
-    e = electrons(glob.glob(os.path.join(ROOT, ed, "*.nc"))).loc[sl]
+    e = electrons(glob.glob(os.path.join(ROOT, e_dir, "*.nc"))).loc[sl]
     e.to_csv(f"data/goes_e2_{k}.csv")
-    p = protons(glob.glob(os.path.join(ROOT, pd_, "*.nc"))).loc[sl]
-    new = events(p, k); ev += new
+    p = protons(glob.glob(os.path.join(ROOT, p_dir, "*.nc"))).loc[sl]
+    new = events(p, k)
+    ev += new
     print(f"{k}: {len(e)} samples, {e.flux_pfu.isna().sum()} fill on telescope 4, {len(new)} proton events")
 pd.DataFrame(ev).to_csv("data/proton_events_sgps.csv", index=False)
 for sat in ("g16", "g19"):
